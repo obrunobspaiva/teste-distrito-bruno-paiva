@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 from src.wallet.models import TransactionStatus, TransactionType, WalletStatus
 
@@ -20,6 +20,9 @@ class WalletResponse(BaseModel):
 class DepositRequest(BaseModel):
     amount: Decimal = Field(gt=0, decimal_places=2)
     currency: str = "BRL"
+    # D-01 has the caller pick a payment method; which values are accepted is
+    # up to the configured gateway.
+    payment_method: str = "card"
     description: str | None = None
 
 
@@ -31,7 +34,7 @@ class WithdrawRequest(BaseModel):
 
 class TransferRequest(BaseModel):
     amount: Decimal = Field(gt=0, decimal_places=2)
-    recipient_email: str
+    recipient_email: EmailStr
     description: str | None = None
 
 

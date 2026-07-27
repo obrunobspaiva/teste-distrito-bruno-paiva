@@ -3,6 +3,18 @@ from decimal import Decimal
 from typing import Protocol
 
 
+class PaymentGatewayError(Exception):
+    """Raised when the provider rejects a call or is unreachable.
+
+    Lets the service layer tell a gateway failure apart from a bug of ours,
+    which is what decides whether a reservation gets released (S-04).
+    """
+
+
+class WebhookVerificationError(Exception):
+    """Raised when a webhook payload fails signature verification (D-05)."""
+
+
 @dataclass
 class PaymentIntent:
     gateway_reference: str

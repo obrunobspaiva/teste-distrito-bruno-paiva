@@ -12,6 +12,10 @@ dependencies = [
     "pydantic-settings>=2.0.0",
     "python-jose[cryptography]>=3.3.0",
     "passlib[bcrypt]>=1.7.4",
+    # passlib 1.7.4 (released 2020) probes bcrypt's backend in a way that
+    # bcrypt 5.x rejects, so an unpinned install produces an auth layer that
+    # raises on the first hash. Pinned until passlib ships a compatible release.
+    "bcrypt>=4.0,<5",
     "httpx>=0.26.0",
     "python-multipart>=0.0.9",
     # LangChain — provider-agnostic LLM interface
@@ -32,6 +36,14 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src"]
+# SQLAlchemy's async layer bridges to its sync internals through greenlets, so
+# everything after the first `await session.execute(...)` continues inside a
+# greenlet. Without this, coverage stops tracing there and reports the bodies of
+# every database-touching endpoint as dead code.
+concurrency = ["greenlet", "thread"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

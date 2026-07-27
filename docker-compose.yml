@@ -1,6 +1,11 @@
 services:
   api:
-    build: .
+    build:
+      context: .
+      # Explicit: the Dockerfile's last stage is `dev` (the test image), and an
+      # untargeted build would pick that one — it has no entrypoint and exits
+      # immediately.
+      target: runtime
     ports:
       - "8000:8000"
     env_file: .env
@@ -23,6 +28,40 @@ services:
       retries: 5
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+  # Test-only database. Kept separate from `db` because the test suite drops
+  # every table between tests — pointing it at the dev database would wipe it.
+  # Deliberately not persisted to a volume: it is rebuilt on every run.
+  db-test:
+    image: postgres:15
+    profiles: ["test"]
+    environment:
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: wallet
+      POSTGRES_DB: wallet_test
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wallet"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Runs the suite with no host dependencies:
+  #   docker compose --profile test run --rm tests
+  tests:
+    build:
+      context: .
+      target: dev
+    profiles: ["test"]
+    env_file: .env
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://wallet:wallet@db-test:5432/wallet_test
+    depends_on:
+      db-test:
+        condition: service_healthy
+    entrypoint: []
+    command: ["pytest", "-v"]
 
 volumes:
   postgres_data:
