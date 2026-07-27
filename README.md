@@ -59,3 +59,4 @@ O repositório inclui:
 - Deve rodar via Docker — sem dependências no host
 - Use LangChain para o agente — o provider de LLM deve ser trocável via configuração
 - Sem frontend — apenas a API
+# teste-distrito-bruno-paiva
