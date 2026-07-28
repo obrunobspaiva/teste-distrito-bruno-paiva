@@ -32,6 +32,37 @@ docker compose --profile test up -d db-test
 pytest -v
 ```
 
+### Teste manual
+
+**Coleção do Postman** — [docs/postman_collection.json](docs/postman_collection.json), 35
+requisições cobrindo todos os fluxos, com asserções e os casos de erro esperados.
+
+Importe e rode `1.2 Login` primeiro: ele guarda o JWT e as demais requisições já o usam. **Não há
+segredo a configurar** — a API precisa apenas do token. O único ajuste é colar sua chave
+publicável da Stripe (`pk_test_`) na requisição `3.2`, e ela é pública por design.
+
+**Um depósito completo em um comando:**
+
+```bash
+python scripts/pagar.py 250.00                  # cria, paga na Stripe e credita
+python scripts/pagar.py 100.00 --card recusado  # o caminho de falha
+```
+
+Um depósito só entra no saldo depois de três passos — criar, pagar, confirmar pelo webhook — e
+parar no meio deixa a transação em `PENDING`. O script faz os três.
+
+**Webhooks** ficam fora do Postman de propósito: assiná-los exige o segredo de assinatura, que não
+deve sair do servidor. Use [scripts/webhook.py](scripts/webhook.py), que lê o `.env`:
+
+```bash
+python scripts/webhook.py <gateway_reference>            # confirma o pagamento
+python scripts/webhook.py <gateway_reference> --forge    # assinatura inválida  -> 400
+python scripts/webhook.py <gateway_reference> --age 400  # assinatura expirada  -> 400
+```
+
+O roteiro completo, cenário a cenário e com o que conferir em cada lugar (banco, Stripe e logs),
+está em [docs/MANUAL_TESTING.md](docs/MANUAL_TESTING.md).
+
 ---
 
 ## Documentação
@@ -40,6 +71,8 @@ pytest -v
 |---|---|
 | [docs/BUSINESS_SPEC.md](docs/BUSINESS_SPEC.md) | Regras de domínio, requisitos funcionais, especificação do agente |
 | [docs/TECHNICAL_SPEC.md](docs/TECHNICAL_SPEC.md) | Stack, estrutura de projeto, padrões de design |
+| [docs/MANUAL_TESTING.md](docs/MANUAL_TESTING.md) | Roteiro de teste manual, com o que validar no banco, na Stripe e nos logs |
+| [docs/postman_collection.json](docs/postman_collection.json) | Coleção do Postman, pronta para importar |
 
 ---
 
