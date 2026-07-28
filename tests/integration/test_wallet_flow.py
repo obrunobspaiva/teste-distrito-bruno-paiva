@@ -222,6 +222,61 @@ class TestTransfer:
         assert response.status_code == 422
 
 
+class TestDepositClientSecret:
+    @respx.mock
+    async def test_deposit_returns_the_client_secret(self, client: AsyncClient):
+        # Without it the caller can create a deposit but never pay it — the
+        # flow would be unfinishable from outside.
+        headers = await register_and_login(client)
+        mock_payment_intent("pi_cs")
+
+        response = await client.post(
+            "/wallet/deposit", json={"amount": "10.00"}, headers=headers
+        )
+
+        assert response.status_code == 202
+        assert response.json()["client_secret"] == "cs"
+
+    @respx.mock
+    async def test_history_never_hands_the_client_secret_out_again(
+        self, client: AsyncClient
+    ):
+        # It is a one-time handoff: anyone holding it can confirm the payment,
+        # so it must not sit in every listing response.
+        headers = await register_and_login(client)
+        await fund_wallet(client, headers, "10.00", "pi_cs2")
+
+        listing = await client.get("/transactions", headers=headers)
+        transaction_id = listing.json()["items"][0]["id"]
+        detail = await client.get(f"/transactions/{transaction_id}", headers=headers)
+
+        assert "client_secret" not in listing.json()["items"][0]
+        assert "client_secret" not in detail.json()
+
+    @respx.mock
+    async def test_withdraw_and_transfer_do_not_carry_a_client_secret(
+        self, client: AsyncClient
+    ):
+        alice = await register_and_login(client, email="alice@example.com", name="Alice")
+        await register_and_login(client, email="bob@example.com", name="Bob")
+        await fund_wallet(client, alice, "300.00", "pi_cs3")
+        mock_payout("po_cs")
+
+        transfer = await client.post(
+            "/wallet/transfer",
+            json={"amount": "10.00", "recipient_email": "bob@example.com"},
+            headers=alice,
+        )
+        withdraw = await client.post(
+            "/wallet/withdraw",
+            json={"amount": "10.00", "destination": {"pix_key": "x@y.com"}},
+            headers=alice,
+        )
+
+        assert "client_secret" not in transfer.json()
+        assert "client_secret" not in withdraw.json()
+
+
 class TestTransactionRecordShape:
     @respx.mock
     async def test_record_exposes_every_field_required_by_h03(self, client: AsyncClient):

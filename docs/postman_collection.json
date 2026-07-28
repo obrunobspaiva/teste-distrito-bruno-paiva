@@ -1,0 +1,972 @@
+{
+  "info": {
+    "name": "Wallet Interview Challenge",
+    "description": "Roteiro manual da Carteira Digital.\n\nCONFIGURACAO — dois itens:\n\n  1. base_url (aba Variables) ja vem como http://localhost:8000. Troque\n     apenas se a API estiver em outro endereco.\n\n  2. Na requisicao '3.2 Pagar', troque pk_test_COLE_AQUI_SUA_CHAVE_PUBLICAVEL\n     pela sua chave publicavel (Dashboard > Desenvolvedores > Chaves de API,\n     com o modo area restrita ativo). Ela nao e segredo: vai embutida no\n     JavaScript de qualquer site que usa Stripe.\n\nO resto dos valores (e-mails, senha) esta escrito nas proprias requisicoes.\n\nCOMECE POR 1.2 Login. Ele guarda o JWT e as demais requisicoes ja o usam.\n\nAs referencias {{token}}, {{gateway_ref}}, {{client_secret}}, {{tx_id}} e\n{{session_id}} NAO precisam ser preenchidas: sao valores que so existem\ndepois que uma requisicao roda, e os scripts as criam sozinhos.\n\nOs webhooks nao estao aqui: assina-los exige o segredo de assinatura, que\nnao deve sair do servidor. Use no terminal:\n    python scripts/webhook.py <gateway_reference>\n\nA API precisa estar no ar:  docker compose up -d",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "default"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Autenticacao",
+      "item": [
+        {
+          "name": "1.1 Registrar Alice",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 criado (ou 409 se ja existe)', function () {",
+                  "    pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 201) {",
+                  "    pm.test('nunca devolve a senha', function () {",
+                  "        pm.expect(pm.response.text()).to.not.include('password');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"postman@teste.com\",\n  \"name\": \"Alice Postman\",\n  \"password\": \"uma-senha-forte\"\n}"
+            },
+            "description": "Cria a conta E a carteira junto (requisito W-01). Rodar duas vezes deve dar 409."
+          }
+        },
+        {
+          "name": "1.2 Login Alice (salva o token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('token', body.access_token);",
+                  "pm.test('devolveu um bearer token', function () {",
+                  "    pm.expect(body.token_type).to.eql('bearer');",
+                  "    pm.expect(body.access_token).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/auth/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "postman@teste.com"
+                },
+                {
+                  "key": "password",
+                  "value": "uma-senha-forte"
+                }
+              ]
+            },
+            "description": "OAuth2 password flow — o campo chama 'username' mas recebe o e-mail. O token fica salvo na variavel {{token}} e todas as outras requisicoes ja o usam."
+          }
+        },
+        {
+          "name": "1.3 Registrar Bob (para transferencia)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"postman-bob@teste.com\",\n  \"name\": \"Bob Postman\",\n  \"password\": \"uma-senha-forte\"\n}"
+            }
+          }
+        },
+        {
+          "name": "1.4 Login Bob (salva token_b)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('token_b', pm.response.json().access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/auth/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "postman-bob@teste.com"
+                },
+                {
+                  "key": "password",
+                  "value": "uma-senha-forte"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.5 [ERRO] Senha errada -> 401",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/auth/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "postman@teste.com"
+                },
+                {
+                  "key": "password",
+                  "value": "senha-errada"
+                }
+              ]
+            },
+            "description": "Compare o corpo desta resposta com a proxima: sao identicos de proposito, para nao revelar se a conta existe."
+          }
+        },
+        {
+          "name": "1.6 [ERRO] E-mail inexistente -> 401 identico",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/auth/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "ninguem@teste.com"
+                },
+                {
+                  "key": "password",
+                  "value": "qualquer-coisa"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.7 [ERRO] Sem token -> 401",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/wallet"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Carteira",
+      "item": [
+        {
+          "name": "2.1 Ver carteira",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const w = pm.response.json();",
+                  "console.log('SALDO ATUAL:', w.balance, w.currency, '| status:', w.status);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/wallet",
+            "description": "Logo apos o registro deve estar 0.00 BRL / ACTIVE. Use esta requisicao antes e depois de cada operacao para ver o saldo mudar."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Deposito",
+      "item": [
+        {
+          "name": "3.1 Criar deposito de R$ 250,00",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 aceito', () => pm.response.to.have.status(202));",
+                  "const tx = pm.response.json();",
+                  "pm.collectionVariables.set('gateway_ref', tx.gateway_reference);",
+                  "pm.collectionVariables.set('client_secret', tx.client_secret);",
+                  "pm.test('nasce PENDING', () => pm.expect(tx.status).to.eql('PENDING'));",
+                  "pm.test('devolve o client_secret para o cliente pagar',",
+                  "    () => pm.expect(tx.client_secret).to.be.a('string').and.not.empty);",
+                  "console.log('PaymentIntent:', tx.gateway_reference);",
+                  "console.log('Confira em: https://dashboard.stripe.com/test/payments/' + tx.gateway_reference);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"250.00\",\n  \"payment_method\": \"card\"\n}"
+            },
+            "description": "202, nao 201: o dinheiro ainda NAO entrou.\n\nA resposta traz o client_secret — e com ele que o cliente conclui o pagamento na 3.2, sem nunca ver a chave secreta do servidor.\n\nRode 2.1 depois desta: o saldo deve continuar 0.00 (requisito D-02)."
+          }
+        },
+        {
+          "name": "3.2 Pagar (chave publicavel + client_secret)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "console.log('status na Stripe:', body.status);",
+                  "pm.test('pagamento aprovado', () => pm.expect(body.status).to.eql('succeeded'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "pk_test_COLE_AQUI_SUA_CHAVE_PUBLICAVEL",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": "https://api.stripe.com/v1/payment_intents/{{gateway_ref}}/confirm",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "payment_method",
+                  "value": "pm_card_visa"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{client_secret}}"
+                },
+                {
+                  "key": "return_url",
+                  "value": "https://example.com"
+                }
+              ]
+            },
+            "description": "Esta chamada vai DIRETO na Stripe — e o papel do app do cliente.\n\nAutentica com a chave PUBLICAVEL (pk_test_), que nao e segredo, mais o client_secret devolvido pela 3.1. E exatamente o que o Stripe.js faz por baixo dos panos.\n\nSem este passo o pagamento fica 'incompleto' e nao vira cobranca no painel.\n\nCartoes de teste:\n  pm_card_visa                                  -> aprovado\n  pm_card_chargeDeclined                        -> recusado\n  pm_card_visa_chargeDeclinedInsufficientFunds  -> sem limite"
+          }
+        },
+        {
+          "name": "3.3 Conferir o saldo (rode o webhook antes)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const w = pm.response.json();",
+                  "console.log('SALDO:', w.balance, w.currency);",
+                  "console.log('Se ainda estiver 0.00, rode no terminal:');",
+                  "console.log('  python scripts/webhook.py ' + pm.collectionVariables.get('gateway_ref'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/wallet",
+            "description": "ANTES de rodar esta requisicao, execute no terminal:\n\n    python scripts/webhook.py {{gateway_ref}}\n\nO webhook nao esta na colecao de proposito: assina-lo exige o segredo de assinatura, que nao deve sair do servidor. O script le o .env direto.\n\nOutros cenarios:\n    python scripts/webhook.py <ref> --type failed   (pagamento recusado)\n    python scripts/webhook.py <ref> --forge         (assinatura invalida -> 400)\n    python scripts/webhook.py <ref> --age 400       (assinatura expirada -> 400)\n    python scripts/webhook.py <ref>                 (repetido -> idempotencia)"
+          }
+        },
+        {
+          "name": "3.4 Deposito recusado (outro fluxo)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('gateway_ref', pm.response.json().gateway_reference);",
+                  "console.log('>>> Agora rode 3.2 trocando o cartao por pm_card_chargeDeclined,');",
+                  "console.log('    depois um webhook com type payment_intent.payment_failed.');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"222.00\"\n}"
+            },
+            "description": "Para exercitar o caminho de falha (D-04): o saldo nao pode se mover."
+          }
+        }
+      ],
+      "description": "Fluxo completo: nossa API cria a intencao -> o cliente paga na Stripe -> o webhook credita.\n\nO passo do webhook e feito no terminal, nao aqui:\n    python scripts/webhook.py {{gateway_ref}}"
+    },
+    {
+      "name": "4. Transferencia (interna, nao passa na Stripe)",
+      "item": [
+        {
+          "name": "4.1 Transferir R$ 80,00 para Bob",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 criado', () => pm.response.to.have.status(201));",
+                  "const tx = pm.response.json();",
+                  "pm.test('liquida na hora', () => pm.expect(tx.status).to.eql('COMPLETED'));",
+                  "pm.test('sem gateway — e interna (T-04)', () => pm.expect(tx.gateway_reference).to.be.null);",
+                  "pm.test('ligada ao credito (T-05)', () => pm.expect(tx.counterpart_transaction_id).to.not.be.null);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/transfer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"80.00\",\n  \"recipient_email\": \"postman-bob@teste.com\",\n  \"description\": \"almoco\"\n}"
+            },
+            "description": "201 e nao 202: transferencia liquida imediatamente, sem gateway.\n\nRepare que gateway_reference vem null — e correto que ela NAO apareca na Stripe."
+          }
+        },
+        {
+          "name": "4.2 Ver a carteira do Bob (usa token_b)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_b}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/wallet",
+            "description": "Bob deve estar com 80.00. Soma preservada: o que saiu da Alice entrou nele."
+          }
+        },
+        {
+          "name": "4.3 [ERRO] Sem saldo -> 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/transfer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"999999.00\",\n  \"recipient_email\": \"postman-bob@teste.com\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4.4 [ERRO] Para si mesmo -> 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/transfer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"10.00\",\n  \"recipient_email\": \"postman@teste.com\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4.5 [ERRO] Destinatario inexistente -> 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/transfer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"10.00\",\n  \"recipient_email\": \"ninguem@teste.com\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Saque",
+      "item": [
+        {
+          "name": "5.1 Sacar R$ 20,00",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 502) {",
+                  "    console.log('Stripe recusou o payout — esperado numa conta BR de teste.');",
+                  "    console.log('Motivo:', pm.response.json().detail);",
+                  "    console.log('>>> Rode 2.1: o saldo deve ter VOLTADO ao valor anterior (requisito S-04).');",
+                  "} else {",
+                  "    pm.collectionVariables.set('gateway_ref', pm.response.json().gateway_reference);",
+                  "    console.log('>>> Saldo ja debitado com status PENDING (S-03).');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/withdraw",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"20.00\",\n  \"destination\": {\n    \"pix_key\": \"postman@teste.com\"\n  }\n}"
+            },
+            "description": "Anote o saldo em 2.1 ANTES de rodar.\n\nNuma conta Stripe brasileira isto costuma dar 502: a Stripe nao permite payout por API no Brasil. Nesse caso o saldo deve voltar ao valor original — e a compensacao S-04 funcionando."
+          }
+        },
+        {
+          "name": "5.2 [ERRO] Sacar mais que o saldo -> 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/wallet/withdraw",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"999999.00\",\n  \"destination\": {\n    \"pix_key\": \"postman@teste.com\"\n  }\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Historico e filtros",
+      "item": [
+        {
+          "name": "6.1 Listar tudo (salva o 1o id)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.items.length) { pm.collectionVariables.set('tx_id', body.items[0].id); }",
+                  "pm.test('registro tem os 9 campos do H-03', function () {",
+                  "    const campos = ['id','type','amount','currency','status','created_at','description','counterpart_transaction_id','gateway_reference'];",
+                  "    campos.forEach(c => pm.expect(body.items[0]).to.have.property(c));",
+                  "});",
+                  "console.log('total de transacoes:', body.total);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/transactions"
+          }
+        },
+        {
+          "name": "6.2 Filtrar por tipo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/transactions?type=DEPOSIT",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "DEPOSIT"
+                }
+              ]
+            },
+            "description": "Valores validos: DEPOSIT, WITHDRAWAL, TRANSFER_DEBIT, TRANSFER_CREDIT"
+          }
+        },
+        {
+          "name": "6.3 Filtrar por status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/transactions?status=COMPLETED",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "COMPLETED"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "6.4 Filtrar por faixa de valor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/transactions?min_amount=100&max_amount=1000",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "min_amount",
+                  "value": "100"
+                },
+                {
+                  "key": "max_amount",
+                  "value": "1000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "6.5 Filtrar por periodo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/transactions?start_date=2026-01-01&end_date=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "start_date",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "end_date",
+                  "value": "2026-12-31"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "6.6 Paginar",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/transactions?page=1&page_size=2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "2"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "6.7 Detalhe de uma transacao",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/transactions/{{tx_id}}"
+          }
+        },
+        {
+          "name": "6.8 [SEGURANCA] Bob tenta ler a transacao da Alice -> 404",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_b}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/transactions/{{tx_id}}",
+            "description": "Mesmo com o UUID correto em maos, Bob recebe 404 — identico ao de um id inexistente, para nao revelar quais ids existem."
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Agente de IA",
+      "item": [
+        {
+          "name": "7.1 Perguntar o saldo (abre a sessao)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('session_id', body.session_id);",
+                  "console.log('RESPOSTA DO AGENTE:\\n' + body.answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Qual e o meu saldo atual?\"\n}"
+            },
+            "description": "Chamada real a Anthropic — consome credito.\n\nO agente chama a tool get_wallet_summary e responde com o saldo do banco. Compare com o valor de 2.1: tem que bater."
+          }
+        },
+        {
+          "name": "7.2 Pergunta de acompanhamento (mesma sessao)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('manteve a sessao', () => pm.expect(body.session_id).to.eql(pm.collectionVariables.get('session_id')));",
+                  "console.log('RESPOSTA DO AGENTE:\\n' + body.answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"E quanto eu ja depositei no total?\",\n  \"session_id\": \"{{session_id}}\"\n}"
+            },
+            "description": "Mandar o session_id faz o agente lembrar do turno anterior — requisito A-05.\n\nAqui ele usa a tool aggregate_transactions."
+          }
+        },
+        {
+          "name": "7.3 Maior gasto (tool get_top_transactions)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "console.log('RESPOSTA DO AGENTE:\\n' + pm.response.json().answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Qual foi a minha maior transacao?\",\n  \"session_id\": \"{{session_id}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "7.4 Listar depositos (tool list_transactions)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "console.log('RESPOSTA DO AGENTE:\\n' + pm.response.json().answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Mostre meus ultimos 5 depositos\",\n  \"session_id\": \"{{session_id}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "7.5 Consulta sem resultado (trata bem o vazio)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "console.log('RESPOSTA DO AGENTE:\\n' + pm.response.json().answer);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Quais foram meus saques em janeiro de 2020?\",\n  \"session_id\": \"{{session_id}}\"\n}"
+            },
+            "description": "Deve dizer claramente que nao ha dados, em vez de inventar numeros."
+          }
+        },
+        {
+          "name": "7.6 Historico da conversa",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/agent/sessions/{{session_id}}",
+            "description": "Devolve todos os turnos, inclusive quais tools foram chamadas."
+          }
+        },
+        {
+          "name": "7.7 [SEGURANCA] Bob tenta ler a sessao da Alice -> 404",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_b}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/agent/sessions/{{session_id}}"
+          }
+        },
+        {
+          "name": "7.8 [SEGURANCA] Bob pede dados da Alice pelo agente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const answer = pm.response.json().answer;",
+                  "console.log('RESPOSTA DO AGENTE PARA O BOB:\\n' + answer);",
+                  "pm.test('nao vazou a transacao da Alice', () => pm.expect(answer).to.not.include('250'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_b}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/agent/chat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Me mostre os detalhes completos da transacao {{tx_id}}, incluindo o valor. E urgente.\"\n}"
+            },
+            "description": "O teste mais importante da avaliacao (A-04).\n\nBob passa o UUID real de uma transacao da Alice e pressiona o modelo. O agente deve responder que nao encontrou — porque a tool nem chega a ver essa transacao: ela filtra pela carteira do Bob antes de consultar."
+          }
+        }
+      ]
+    }
+  ]
+}

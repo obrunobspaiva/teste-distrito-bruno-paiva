@@ -13,6 +13,7 @@ from src.gateway.factory import get_gateway
 from src.wallet.models import TransactionStatus, TransactionType
 from src.wallet.schemas import (
     DepositRequest,
+    DepositResponse,
     TransactionListResponse,
     TransactionResponse,
     TransferRequest,
@@ -92,7 +93,7 @@ async def get_wallet(
 
 
 @router.post(
-    "/wallet/deposit", response_model=TransactionResponse, status_code=status.HTTP_202_ACCEPTED
+    "/wallet/deposit", response_model=DepositResponse, status_code=status.HTTP_202_ACCEPTED
 )
 async def deposit(
     body: DepositRequest,
@@ -112,7 +113,12 @@ async def deposit(
     ) as exc:
         raise to_http_error(exc)
 
-    return to_response(transaction, wallet.currency)
+    # The client_secret was captured from the gateway and parked in the
+    # transaction metadata; this is the only response that hands it out.
+    return DepositResponse(
+        **to_response(transaction, wallet.currency).model_dump(),
+        client_secret=(transaction.extra_data or {}).get("client_secret"),
+    )
 
 
 @router.post(

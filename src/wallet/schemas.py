@@ -55,6 +55,21 @@ class TransactionResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DepositResponse(TransactionResponse):
+    """The deposit record plus the one-time handoff the client needs.
+
+    `client_secret` is what lets the caller finish the payment with the
+    *publishable* key — the secret key never leaves the server. Without it the
+    deposit could be created but never paid, so the flow would be unfinishable
+    from outside.
+
+    Returned only when the deposit is created: the listing endpoints keep using
+    TransactionResponse, so it is never handed out again.
+    """
+
+    client_secret: str | None = None
+
+
 class TransactionListResponse(BaseModel):
     items: list[TransactionResponse]
     total: int

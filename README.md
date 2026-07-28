@@ -79,6 +79,19 @@ Toda interação passa pelo protocolo `PaymentGateway` ([src/gateway/base.py](sr
 Trocar de provedor é adicionar um branch em [src/gateway/factory.py](src/gateway/factory.py) e
 nada mais — os testes injetam um `FakeGateway` pelo mesmo contrato.
 
+### O depósito devolve o `client_secret`
+
+`POST /wallet/deposit` retorna o `client_secret` junto com a transação. Sem ele o fluxo seria
+inacabável de fora: a API criaria a intenção de pagamento e guardaria justamente o dado que
+permite pagá-la.
+
+Com o `client_secret`, o cliente confirma o pagamento usando a **chave publicável** — a chave
+secreta nunca sai do servidor, e dados de cartão nunca passam pela nossa API. É o motivo de a
+Stripe ter esse mecanismo, e o que mantém a aplicação fora do escopo PCI.
+
+É entrega única: as rotas de listagem e detalhe continuam usando `TransactionResponse` e não
+expõem o campo — quem tem o `client_secret` pode confirmar aquele pagamento.
+
 ### Camadas: o domínio não conhece HTTP
 
 `router → service → repository`. O service levanta exceções de domínio
@@ -151,9 +164,23 @@ A paridade foi verificada renderizando os dois caminhos como DDL e comparando: t
 constraints e índices saem idênticos. O ciclo `downgrade base` → `upgrade head` também foi
 exercitado contra um PostgreSQL real.
 
-Três ajustes nos modelos vieram dessa conferência, todos para bater com a DDL de referência da
-TECHNICAL_SPEC §5: `TIMESTAMPTZ` em vez de `TIMESTAMP` ingênuo, os três índices de
-`transactions`, e os `server_default`.
+Quatro ajustes nos modelos vieram dessa conferência, todos para bater com a DDL de referência da
+TECHNICAL_SPEC §5:
+
+1. `TIMESTAMPTZ` em vez de `TIMESTAMP` ingênuo
+2. Os três índices de `transactions`
+3. `server_default` nas colunas com valor padrão
+4. `DEFAULT gen_random_uuid()` nas chaves primárias (migration `0002`)
+
+O quarto tem consequência prática: os ids eram gerados só no Python, o que funciona para toda
+escrita que passa pelo ORM mas faz um `INSERT` em SQL puro falhar por violação de `NOT NULL` —
+seed, migração de dados, script administrativo. A função é nativa do PostgreSQL desde a 13, sem
+extensão.
+
+Restam duas diferenças conscientes em relação à DDL: `VARCHAR(n)` no lugar de `TEXT` e
+`VARCHAR(3)` no lugar de `CHAR(3)` para a moeda. Vieram do skeleton e não valem uma migration —
+no PostgreSQL são o mesmo tipo internamente, `VARCHAR` só acrescenta limite de tamanho, e
+`CHAR(3)` seria pior por preencher com espaços à direita.
 
 ### Escopo do agente: estrutural, não por confiança no modelo
 
@@ -171,6 +198,35 @@ diferença entre as duas confirmaria quais IDs existem.
 
 Os valores monetários atravessam para o LLM como **string**, não float: `float` perderia
 centavos.
+
+### Observabilidade: logs estruturados em JSON
+
+Cada mudança de estado de transação emite uma linha JSON com os campos que importam:
+
+```json
+{"level":"INFO","logger":"src.wallet.service","event":"deposit.completed",
+ "transaction_id":"f330549e-…","transaction_status":"COMPLETED",
+ "amount":"250.00","gateway_reference":"pi_3Ty216G…"}
+```
+
+Eventos: `deposit.pending`, `deposit.completed`, `deposit.failed`,
+`withdrawal.reserved`, `withdrawal.reservation_released`, `withdrawal.completed`,
+`transfer.completed`, `webhook.rejected`, `webhook.unknown_reference`.
+
+O formatter em [src/logging_config.py](src/logging_config.py) promove o `extra={...}` da chamada
+para campos do objeto JSON. Sem ele o `logging` do Python descarta esses campos — e, pior, sem
+handler configurado descarta a linha inteira, já que INFO não passa pelo `lastResort`. Ou seja: o
+código emitia os eventos, mas nada saía. O NFR de observabilidade dependia dessa configuração
+para existir de fato.
+
+### Resiliência a restart do banco
+
+O engine usa `pool_pre_ping=True`. Sem isso, uma conexão que morreu ociosa — restart do
+PostgreSQL, failover, timeout do servidor — continua no pool e é entregue à próxima requisição,
+que falha com `connection is closed`. E segue falhando até alguém reiniciar o processo da API.
+
+Foi encontrado na prática: parar e religar o container do banco deixava a API respondendo 500 em
+todas as rotas. Com o pre-ping, a conexão morta é testada e substituída silenciosamente.
 
 ### Sessões de conversa em memória
 
@@ -193,7 +249,7 @@ var, `LLM_MODEL=claude-sonnet-5` ou `claude-opus-5` funcionam sem tocar em códi
 
 ## Estratégia de testes
 
-**131 testes, 94% de cobertura.** (Mais 1 pulado: o branch do provider OpenAI, que
+**134 testes, 94% de cobertura.** (Mais 1 pulado: o branch do provider OpenAI, que
 depende de `langchain-openai` — dependência opcional, comentada no `pyproject.toml`.)
 
 | Camada | Abordagem |

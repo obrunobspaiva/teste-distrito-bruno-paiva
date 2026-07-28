@@ -6,7 +6,16 @@ from sqlalchemy.orm import DeclarativeBase
 
 from src.config import settings
 
-engine = create_async_engine(settings.database_url, echo=False)
+engine = create_async_engine(
+    settings.database_url,
+    echo=False,
+    # Without this, a connection that died while idle — database restart,
+    # failover, an idle-timeout kill — is still handed out by the pool, and
+    # every request using it fails with "connection is closed" until the
+    # process is restarted. pre_ping tests each connection and quietly replaces
+    # the dead ones.
+    pool_pre_ping=True,
+)
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 # Deterministic constraint names keep the two schema-creation paths identical:
