@@ -37,11 +37,14 @@ def _money(value: Decimal | None) -> str | None:
     return None if value is None else str(Decimal(value).quantize(Decimal("0.01")))
 
 
-def _serialize(tx: Transaction) -> dict:
+def _serialize(tx: Transaction, currency: str) -> dict:
     return {
         "id": str(tx.id),
         "type": tx.type,
         "amount": _money(tx.amount),
+        # Same rule as the REST record (H-03): the currency comes from the
+        # wallet, since a transaction has no currency column of its own.
+        "currency": currency,
         "status": tx.status,
         "description": tx.description,
         "counterpart_transaction_id": (
@@ -108,7 +111,10 @@ def build_tools(repo: WalletRepository, user_id: uuid.UUID) -> list[BaseTool]:
             end_date=_parse_date(end_date, end_of_day=True),
         )
 
-        return {"items": [_serialize(tx) for tx in items], "total": total}
+        return {
+            "items": [_serialize(tx, wallet.currency) for tx in items],
+            "total": total,
+        }
 
     @tool
     async def aggregate_transactions(
@@ -170,7 +176,10 @@ def build_tools(repo: WalletRepository, user_id: uuid.UUID) -> list[BaseTool]:
             end_date=_parse_date(end_date, end_of_day=True),
         )
 
-        return {"items": [_serialize(tx) for tx in items], "order": order}
+        return {
+            "items": [_serialize(tx, wallet.currency) for tx in items],
+            "order": order,
+        }
 
     @tool
     async def get_transaction_detail(transaction_id: str) -> dict:
@@ -192,7 +201,7 @@ def build_tools(repo: WalletRepository, user_id: uuid.UUID) -> list[BaseTool]:
             return {"error": "Transaction not found."}
 
         return {
-            **_serialize(tx),
+            **_serialize(tx, wallet.currency),
             "balance_before": _money(tx.balance_before),
             "balance_after": _money(tx.balance_after),
         }

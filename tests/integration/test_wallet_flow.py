@@ -222,6 +222,65 @@ class TestTransfer:
         assert response.status_code == 422
 
 
+class TestTransactionRecordShape:
+    @respx.mock
+    async def test_record_exposes_every_field_required_by_h03(self, client: AsyncClient):
+        # H-03 enumerates what each record must expose. Asserting the field set
+        # rather than a couple of values means dropping one is a test failure.
+        headers = await register_and_login(client)
+        await fund_wallet(client, headers, "100.00", "pi_shape")
+
+        record = (await client.get("/transactions", headers=headers)).json()["items"][0]
+
+        required = {
+            "id",
+            "type",
+            "amount",
+            "currency",
+            "status",
+            "created_at",
+            "description",
+            "counterpart_transaction_id",
+            "gateway_reference",
+        }
+        assert required <= record.keys(), f"faltando: {required - record.keys()}"
+
+    @respx.mock
+    async def test_currency_comes_from_the_wallet(self, client: AsyncClient):
+        headers = await register_and_login(client)
+        await fund_wallet(client, headers, "100.00", "pi_cur")
+
+        wallet = (await client.get("/wallet", headers=headers)).json()
+        record = (await client.get("/transactions", headers=headers)).json()["items"][0]
+        detail = (await client.get(f"/transactions/{record['id']}", headers=headers)).json()
+
+        assert record["currency"] == wallet["currency"] == "BRL"
+        assert detail["currency"] == "BRL"
+
+    @respx.mock
+    async def test_transfer_and_withdraw_records_also_carry_currency(
+        self, client: AsyncClient
+    ):
+        alice = await register_and_login(client, email="alice@example.com", name="Alice")
+        await register_and_login(client, email="bob@example.com", name="Bob")
+        await fund_wallet(client, alice, "300.00", "pi_cur2")
+        mock_payout("po_cur")
+
+        transfer = await client.post(
+            "/wallet/transfer",
+            json={"amount": "50.00", "recipient_email": "bob@example.com"},
+            headers=alice,
+        )
+        withdraw = await client.post(
+            "/wallet/withdraw",
+            json={"amount": "20.00", "destination": {"pix_key": "x@y.com"}},
+            headers=alice,
+        )
+
+        assert transfer.json()["currency"] == "BRL"
+        assert withdraw.json()["currency"] == "BRL"
+
+
 class TestTransactionHistory:
     @respx.mock
     async def test_only_returns_the_callers_transactions(self, client: AsyncClient):

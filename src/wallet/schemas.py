@@ -42,6 +42,10 @@ class TransactionResponse(BaseModel):
     id: uuid.UUID
     type: TransactionType
     amount: Decimal
+    # H-03 requires the currency on every record. It is not a column on
+    # `transactions` (see the reference DDL) — a transaction is always in its
+    # wallet's currency, so it is filled in from there.
+    currency: str
     status: TransactionStatus
     description: str | None
     counterpart_transaction_id: uuid.UUID | None

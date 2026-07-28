@@ -54,6 +54,25 @@ def to_http_error(exc: Exception) -> HTTPException:
     raise exc
 
 
+def to_response(transaction, currency: str) -> TransactionResponse:
+    """Builds the API record, filling the currency in from the wallet (H-03).
+
+    Fields are listed explicitly rather than read off __dict__: an unloaded
+    attribute would silently be missing from the response instead of failing.
+    """
+    return TransactionResponse(
+        id=transaction.id,
+        type=transaction.type,
+        amount=transaction.amount,
+        currency=currency,
+        status=transaction.status,
+        description=transaction.description,
+        counterpart_transaction_id=transaction.counterpart_transaction_id,
+        gateway_reference=transaction.gateway_reference,
+        created_at=transaction.created_at,
+    )
+
+
 def get_wallet_service(
     session: AsyncSession = Depends(get_session),
     gateway: PaymentGateway = Depends(get_gateway),
@@ -83,7 +102,8 @@ async def deposit(
     # 202, not 201: the money is not in the wallet yet. It lands when the gateway
     # webhook confirms the payment (D-03).
     try:
-        return await service.deposit(current_user.id, body)
+        wallet = await service.get_wallet(current_user.id)
+        transaction = await service.deposit(current_user.id, body)
     except (
         WalletNotFoundError,
         WalletFrozenError,
@@ -91,6 +111,8 @@ async def deposit(
         PaymentGatewayError,
     ) as exc:
         raise to_http_error(exc)
+
+    return to_response(transaction, wallet.currency)
 
 
 @router.post(
@@ -102,7 +124,8 @@ async def withdraw(
     service: WalletService = Depends(get_wallet_service),
 ):
     try:
-        return await service.withdraw(current_user.id, body)
+        wallet = await service.get_wallet(current_user.id)
+        transaction = await service.withdraw(current_user.id, body)
     except (
         WalletNotFoundError,
         WalletFrozenError,
@@ -110,6 +133,8 @@ async def withdraw(
         PaymentGatewayError,
     ) as exc:
         raise to_http_error(exc)
+
+    return to_response(transaction, wallet.currency)
 
 
 @router.post(
@@ -122,6 +147,7 @@ async def transfer(
 ):
     # 201: a transfer settles immediately, with no gateway involved (T-04).
     try:
+        wallet = await service.get_wallet(current_user.id)
         debit, _credit = await service.transfer(current_user.id, body)
     except (
         WalletNotFoundError,
@@ -135,7 +161,7 @@ async def transfer(
 
     # The caller gets their own side of the pair; the credit is reachable from it
     # through counterpart_transaction_id.
-    return debit
+    return to_response(debit, wallet.currency)
 
 
 @router.get("/transactions", response_model=TransactionListResponse)
@@ -168,7 +194,12 @@ async def list_transactions(
         max_amount=max_amount,
     )
 
-    return TransactionListResponse(items=items, total=total, page=page, page_size=page_size)
+    return TransactionListResponse(
+        items=[to_response(tx, wallet.currency) for tx in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get("/transactions/{transaction_id}", response_model=TransactionResponse)
@@ -188,4 +219,4 @@ async def get_transaction(
     if transaction is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
 
-    return transaction
+    return to_response(transaction, wallet.currency)

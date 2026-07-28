@@ -53,7 +53,7 @@ pytest -v
 | `POST` | `/wallet/deposit` | Inicia depósito via gateway (202) |
 | `POST` | `/wallet/withdraw` | Inicia saque via gateway (202) |
 | `POST` | `/wallet/transfer` | Transferência interna (201) |
-| `GET` | `/transactions` | Histórico paginado e filtrado |
+| `GET` | `/transactions` | Histórico paginado e filtrado (data, tipo, status, faixa de valor) |
 | `GET` | `/transactions/{id}` | Detalhe de transação |
 | `POST` | `/webhooks/gateway` | Evento do gateway (sem auth, verificação HMAC) |
 | `POST` | `/agent/chat` | Pergunta ao agente |
@@ -85,7 +85,7 @@ nada mais — os testes injetam um `FakeGateway` pelo mesmo contrato.
 (`InsufficientFundsError`, `WalletFrozenError`, …) que não sabem o que é um código HTTP; a
 tradução vive num único dicionário em [src/wallet/router.py](src/wallet/router.py). É isso que
 permite testar toda a lógica de negócio sem subir framework web nem banco — os 23 testes do
-service rodam em 0,75s.
+service rodam em meio segundo.
 
 ### Atomicidade de saldo e o problema de deadlock
 
@@ -193,11 +193,12 @@ var, `LLM_MODEL=claude-sonnet-5` ou `claude-opus-5` funcionam sem tocar em códi
 
 ## Estratégia de testes
 
-**120 testes, 93% de cobertura.**
+**131 testes, 94% de cobertura.** (Mais 1 pulado: o branch do provider OpenAI, que
+depende de `langchain-openai` — dependência opcional, comentada no `pyproject.toml`.)
 
 | Camada | Abordagem |
 |---|---|
-| Domínio / service | Fakes em memória — sem DB, sem HTTP, sem framework (0,75s) |
+| Domínio / service | Fakes em memória — sem DB, sem HTTP, sem framework |
 | Gateway | `respx` interceptando HTTP; assinaturas HMAC geradas de verdade |
 | Tools do agente | Fake repository semeado com **dois usuários**, para provar o escopo |
 | API | `AsyncClient` contra o app completo, PostgreSQL real |
@@ -214,7 +215,8 @@ Dois detalhes que valem menção:
 - **`concurrency = ["greenlet", "thread"]` no coverage.** A ponte async do SQLAlchemy roda em
   greenlets; sem essa configuração o coverage para de rastrear depois do primeiro
   `await session.execute(...)` e reporta o corpo de todo endpoint que toca o banco como código
-  morto. A medição errada dava 85%; a correta dá 93%.
+  morto. Sem a configuração a medição dá 86%; com ela, 94% — e a diferença não é ruído: o
+  `auth/router.py` sai de 50% para 92%.
 
 ---
 
