@@ -205,15 +205,12 @@ TECHNICAL_SPEC §5:
 3. `server_default` nas colunas com valor padrão
 4. `DEFAULT gen_random_uuid()` nas chaves primárias (migration `0002`)
 
-O quarto tem consequência prática: os ids eram gerados só no Python, o que funciona para toda
-escrita que passa pelo ORM mas faz um `INSERT` em SQL puro falhar por violação de `NOT NULL` —
-seed, migração de dados, script administrativo. A função é nativa do PostgreSQL desde a 13, sem
-extensão.
+O quarto tem consequência prática: gerar o id só no Python funciona para toda escrita que passa
+pelo ORM, mas faz um `INSERT` em SQL puro falhar por violação de `NOT NULL` — seed, migração de
+dados, script administrativo.
 
-Restam duas diferenças conscientes em relação à DDL: `VARCHAR(n)` no lugar de `TEXT` e
-`VARCHAR(3)` no lugar de `CHAR(3)` para a moeda. Vieram do skeleton e não valem uma migration —
-no PostgreSQL são o mesmo tipo internamente, `VARCHAR` só acrescenta limite de tamanho, e
-`CHAR(3)` seria pior por preencher com espaços à direita.
+Restam duas diferenças de tipo herdadas do skeleton (`VARCHAR(n)` em vez de `TEXT`, `VARCHAR(3)`
+em vez de `CHAR(3)`), sem impacto funcional no PostgreSQL.
 
 ### Escopo do agente: estrutural, não por confiança no modelo
 
@@ -247,19 +244,15 @@ Eventos: `deposit.pending`, `deposit.completed`, `deposit.failed`,
 `transfer.completed`, `webhook.rejected`, `webhook.unknown_reference`.
 
 O formatter em [src/logging_config.py](src/logging_config.py) promove o `extra={...}` da chamada
-para campos do objeto JSON. Sem ele o `logging` do Python descarta esses campos — e, pior, sem
-handler configurado descarta a linha inteira, já que INFO não passa pelo `lastResort`. Ou seja: o
-código emitia os eventos, mas nada saía. O NFR de observabilidade dependia dessa configuração
-para existir de fato.
+para campos do objeto JSON — um formatter comum descartaria exatamente os campos que tornam a
+linha útil.
 
 ### Resiliência a restart do banco
 
 O engine usa `pool_pre_ping=True`. Sem isso, uma conexão que morreu ociosa — restart do
 PostgreSQL, failover, timeout do servidor — continua no pool e é entregue à próxima requisição,
-que falha com `connection is closed`. E segue falhando até alguém reiniciar o processo da API.
-
-Foi encontrado na prática: parar e religar o container do banco deixava a API respondendo 500 em
-todas as rotas. Com o pre-ping, a conexão morta é testada e substituída silenciosamente.
+que falha com `connection is closed` e segue falhando até alguém reiniciar o processo da API. Com
+o pre-ping a conexão morta é testada e substituída silenciosamente.
 
 ### Sessões de conversa em memória
 
@@ -294,18 +287,8 @@ depende de `langchain-openai` — dependência opcional, comentada no `pyproject
 | Loop do agente | LLM stubado com script determinístico de tool calls |
 
 Os testes unitários rodam sem infraestrutura por construção: os fixtures de banco ficam em
-`tests/integration/conftest.py`, não no conftest raiz.
-
-Dois detalhes que valem menção:
-
-- **`NullPool` no engine de teste.** O pytest-asyncio dá um event loop por teste, e uma conexão
-  asyncpg do pool aberta num loop explode quando reutilizada em outro. Não poolar elimina o
-  problema.
-- **`concurrency = ["greenlet", "thread"]` no coverage.** A ponte async do SQLAlchemy roda em
-  greenlets; sem essa configuração o coverage para de rastrear depois do primeiro
-  `await session.execute(...)` e reporta o corpo de todo endpoint que toca o banco como código
-  morto. Sem a configuração a medição dá 86%; com ela, 94% — e a diferença não é ruído: o
-  `auth/router.py` sai de 50% para 92%.
+`tests/integration/conftest.py`, não no conftest raiz. Desligar o PostgreSQL e rodar
+`pytest tests/unit` continua passando.
 
 ---
 
@@ -321,9 +304,11 @@ Dois detalhes que valem menção:
   validar chave PIX ou conta bancária de verdade é escopo de KYC, explicitamente fora do desafio.
 - **Mercado Pago não implementado** — a spec pede um gateway. O branch existe no factory e falha
   com mensagem clara.
-- **Payout da Stripe em ambiente de teste** exige saldo na conta Stripe; a integração está
-  coberta por testes com `respx`, mas uma validação contra a API real depende de conta
-  configurada.
+- **Saque real não é possível com Stripe numa conta brasileira.** A API de payouts exige plano de
+  repasse manual, e a Stripe não permite plano manual no Brasil — a chamada é recusada com
+  `You cannot be on a manual payout plan in country BR`. O caminho para produção seria Stripe
+  Connect, ou o Mercado Pago. A compensação S-04 foi validada justamente contra essa recusa real:
+  o gateway devolve erro, a reserva volta para a carteira e a transação vai para `FAILED`.
 - **Sem rate limiting, sem dashboard administrativo, sem conversão de moeda** — fora do escopo
   (BUSINESS_SPEC §10). Transferência entre moedas diferentes é recusada explicitamente em vez de
   tratada como se fosse o mesmo dinheiro.
